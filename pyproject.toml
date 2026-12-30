@@ -3,9 +3,10 @@
 # against it (MOIRAI_DFTRACER=PACKAGE) and runs on it. It needs dftracer's
 # event-type API and its composable modules, which no final release has yet:
 # the pin is the pre-release dftracer's develop publishes to PyPI with
-# dftracer-modules (2.2.0.post57.dev0). Naming a pre-release lets pip pick
+# dftracer-modules (2.3.0.post49.dev0). Naming a pre-release lets pip pick
 # pre-releases of dftracer without --pre. Replace it with the first release.
-requires = ["scikit-build-core>=0.10", "pybind11>=2.12", "dftracer>=2.2.0.post57.dev0"]
+# dftracer-utils has the key-value store of the artifacts, since 0.1.2.
+requires = ["scikit-build-core>=0.10", "pybind11>=2.12", "dftracer>=2.3.0.post49.dev0", "dftracer-utils>=0.1.2"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -13,7 +14,7 @@ name = "moirai"
 dynamic = ["version"]
 description = "Data provenance for HPC applications, traced by dftracer."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "MIT"
 authors = [
   { name = "Hariharan Devarajan (Hari)", email = "hariharandev1@llnl.gov" }
@@ -33,8 +34,9 @@ classifiers = [
 # a version, so it is pinned here too: pip takes a pre-release only for a
 # requirement that names one.
 dependencies = [
-  "dftracer[modules]>=2.2.0.post57.dev0",
-  "dftracer-modules>=2.2.0.post57.dev0",
+  "dftracer[modules]>=2.3.0.post49.dev0",
+  "dftracer-modules>=2.3.0.post49.dev0",
+  "dftracer-utils>=0.1.2",
 ]
 
 [project.urls]

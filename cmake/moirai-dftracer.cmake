@@ -203,13 +203,16 @@ check_cxx_source_compiles("
 struct T : dftracer::EventType { static constexpr bool aggregatable = false; };
 int main() {
   DFTracerEventType t = dftracer::event_type_of<T>();
+  using EndAt = decltype(&DFTracer::finalize_at);
+  static_assert(sizeof(EndAt) > 0);
   return t.aggregatable;
 }" MOIRAI_DFTRACER_HAS_EVENT_TYPES)
 unset(CMAKE_REQUIRED_INCLUDES)
 unset(CMAKE_REQUIRED_FLAGS)
 if(NOT MOIRAI_DFTRACER_HAS_EVENT_TYPES)
     message(FATAL_ERROR "[moirai] dftracer at ${dftracer_DIR} has no event-type "
-                        "API (dftracer::EventType); build a newer dftracer or "
+                        "API (dftracer::EventType) with regions at given times "
+                        "(DFTracer::finalize_at); build a newer dftracer or "
                         "use -DMOIRAI_DFTRACER=BUILD")
 endif()
 

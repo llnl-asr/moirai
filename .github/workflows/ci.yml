@@ -60,7 +60,7 @@ jobs:
         run: |
           python -m venv venv
           venv/bin/pip install --upgrade pip
-          venv/bin/pip install pybind11
+          venv/bin/pip install pybind11 'dftracer-utils>=0.1.2'
 
       - name: Configure (dftracer ${{ env.DFTRACER_REF }} with moirai's features)
         run: |

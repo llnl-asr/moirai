@@ -6,12 +6,12 @@
 # installs it first, and the repair step keeps its libraries out of moirai's
 # wheel (repair_wheel.sh).
 #
-#   scripts/wheel/build_wheels.sh                     # 3.9 .. 3.14, glibc 2.28
+#   scripts/wheel/build_wheels.sh                     # 3.10 .. 3.14, glibc 2.28
 #   scripts/wheel/build_wheels.sh --python 3.12       # subset
 #   scripts/wheel/build_wheels.sh --list              # show plan and exit
 #
 # Options:
-#   --python LIST     comma/space separated python versions (default 3.9 .. 3.14)
+#   --python LIST     comma/space separated python versions (default 3.10 .. 3.14)
 #   --glibc VERSION   manylinux glibc baseline: 2.28 (default) | 2.34
 #   --arch ARCH       x86_64 (default) | aarch64
 #   --output DIR      wheel output directory (default <repo>/wheelhouse)
@@ -37,14 +37,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-PYTHONS="3.9 3.10 3.11 3.12 3.13 3.14"
+PYTHONS="3.10 3.11 3.12 3.13 3.14"
 GLIBC="2.28"
 ARCH="x86_64"
 OUTPUT="$PROJECT_DIR/wheelhouse"
 RUN_TESTS=1
 LIST_ONLY=0
 CIBW_VERSION="${CIBW_VERSION:-3.2.1}"
-DFTRACER_SPEC="${MOIRAI_DFTRACER_SPEC:-dftracer>=2.2.0.post57.dev0}"
+DFTRACER_SPEC="${MOIRAI_DFTRACER_SPEC:-dftracer>=2.3.0.post49.dev0}"
 VERSION="$(head -n1 "$PROJECT_DIR/VERSION")"
 
 die() {
@@ -142,10 +142,11 @@ export CIBW_BUILD_FRONTEND="build; args: --no-isolation --skip-dependency-check"
 # there (a git build is not on PyPI).
 # One directory per interpreter, and the file itself is installed: by name,
 # pip would prefer dftracer's final releases on PyPI, which lack the API.
-# Its own dependencies (pydftracer, dftracer-utils) still come from PyPI.
+# Its own dependencies (pydftracer, dftracer-utils) still come from PyPI;
+# dftracer-utils is also named for the build, for the store of the artifacts.
 DFTRACER_WHEELS='/tmp/dftracer-wheel/$(python -c "import sys; print(sys.implementation.cache_tag)")'
 INSTALL_DFTRACER="pip install $DFTRACER_WHEELS/dftracer-*.whl"
-export CIBW_BEFORE_BUILD="pip install scikit-build-core pybind11 wheel auditwheel patchelf 'cmake>=3.24' ninja && bash /project/scripts/wheel/build_dftracer_wheel.sh '$DFTRACER_SPEC' $DFTRACER_WHEELS && $INSTALL_DFTRACER"
+export CIBW_BEFORE_BUILD="pip install scikit-build-core pybind11 wheel auditwheel patchelf 'cmake>=3.24' ninja 'dftracer-utils>=0.1.2' && bash /project/scripts/wheel/build_dftracer_wheel.sh '$DFTRACER_SPEC' $DFTRACER_WHEELS && $INSTALL_DFTRACER"
 export CIBW_ENVIRONMENT="CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 # Show the build's own output: a failing CMake configure is otherwise only
 # an exit code.

@@ -141,35 +141,13 @@ def make_api(native):
         happened, and its ``pid`` is this process. ``start_us`` and ``end_us``
         are microseconds since the epoch; the entities are as for
         :class:`Activity`. Returns whether it was written."""
-        from importlib import import_module
-
-        suffix = "_dbg" if native.__name__.endswith("_dbg") else ""
-        try:
-            core = import_module("dftracer.dftracer" + suffix)
-        except ImportError:
-            return False
-        start_us = int(start_us)
-        duration = max(0, int(end_us) - start_us)
-        groups = (("used", used), ("generated", generated),
-                  ("invalidated", invalidated), ("updated", updated))
-        ids = {name: [int(as_entity(e)) for e in entities]
-               for name, entities in groups}
-        ids = {name: v for name, v in ids.items() if v}
-        enum = getattr(core, "EntityRelation", None)
-        if enum is not None:
-            # A dftracer whose log_event takes the relations itself, as
-            # pydftracer's does.
-            core.log_event(
-                name, native.CATEGORY, start_us, duration,
-                relations={getattr(enum, key.upper()): v
-                           for key, v in ids.items()} or None)
-        else:
-            core.log_event(
-                name, native.CATEGORY, start_us, duration,
-                list_args={"relations": {k: ["%016x" % i for i in v]
-                                         for k, v in ids.items()}}
-                if ids else {})
-        return True
+        groups = ((Relation.USED, used), (Relation.GENERATED, generated),
+                  (Relation.INVALIDATED, invalidated),
+                  (Relation.UPDATED, updated))
+        return native.log_activity(
+            name, int(start_us), int(end_us),
+            [(relation, int(as_entity(e)))
+             for relation, entities in groups for e in entities])
 
     def activity(name=None, used=(), generated=(), invalidated=(),
                  updated=()):

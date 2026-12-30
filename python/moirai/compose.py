@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
         from dftracer import compose as dftracer_compose
     except ImportError:
         print("moirai-compose: this dftracer has no dftracer-compose; install "
-              "dftracer>=2.2.0.post57.dev0 with dftracer-modules", file=sys.stderr)
+              "dftracer>=2.3.0.post49.dev0 with dftracer-modules", file=sys.stderr)
         return 1
     if "--status" in rest:
         return dftracer_compose.main(rest)

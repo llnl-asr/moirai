@@ -42,12 +42,13 @@ endif()
 set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
 if(MOIRAI_WHEEL)
     # site-packages/moirai/{lib64,bin,include} and the package at the root;
-    # dftracer's libraries are the dftracer wheel's, found relative to ours.
+    # dftracer's libraries are the dftracer wheel's, and the artifact store's
+    # the dftracer-utils-native wheel's, found relative to ours.
     set(CMAKE_INSTALL_LIBDIR moirai/lib64)
     set(CMAKE_INSTALL_BINDIR moirai/bin)
     set(CMAKE_INSTALL_INCLUDEDIR moirai/include)
     set(MOIRAI_PYTHON_INSTALL_DIR . CACHE STRING "" FORCE)
-    set(MOIRAI_RPATH_LIB "$ORIGIN;$ORIGIN/../../dftracer/lib64;$ORIGIN/../../dftracer/lib")
+    set(MOIRAI_RPATH_LIB "$ORIGIN;$ORIGIN/../../dftracer/lib64;$ORIGIN/../../dftracer/lib;$ORIGIN/../../dftracer_utils_native/lib64;$ORIGIN/../../dftracer_utils_native/lib")
     set(MOIRAI_RPATH_BIN "$ORIGIN/../lib64;$ORIGIN/../../dftracer/lib64;$ORIGIN/../../dftracer/lib")
     set(MOIRAI_RPATH_PY "$ORIGIN/lib64;$ORIGIN/../dftracer/lib64;$ORIGIN/../dftracer/lib")
     # moirai-service runs the dftracer wheel's service, relative to itself.
@@ -106,9 +107,12 @@ foreach(_dbg "" "_dbg")
     target_link_libraries(moirai${_dbg} PUBLIC dftracer_core${_dbg})
     if(MOIRAI_HAS_ARTIFACT_STORE)
         target_include_directories(moirai${_dbg} SYSTEM PRIVATE
-            ${MOIRAI_DFTRACER_UTILS_INCLUDE_DIR} ${MOIRAI_ROCKSDB_INCLUDE_DIR})
-        target_link_libraries(moirai${_dbg} PRIVATE ${MOIRAI_DFTRACER_UTILS_LIBRARY})
-        target_compile_definitions(moirai${_dbg} PRIVATE ROCKSDB_USE_RTTI)
+            ${MOIRAI_ARTIFACT_STORE_INCLUDE_DIR})
+        target_link_libraries(moirai${_dbg} PRIVATE ${MOIRAI_ARTIFACT_STORE_LIBRARY})
+        # CMAKE_INSTALL_RPATH_USE_LINK_PATH leaves out a path in the source
+        # tree, where a virtual environment often is.
+        get_filename_component(_store_dir ${MOIRAI_ARTIFACT_STORE_LIBRARY} DIRECTORY)
+        set_property(TARGET moirai${_dbg} APPEND PROPERTY INSTALL_RPATH ${_store_dir})
     endif()
     target_compile_options(moirai${_dbg} PRIVATE ${MOIRAI_WARNINGS})
     set_target_properties(moirai${_dbg} PROPERTIES

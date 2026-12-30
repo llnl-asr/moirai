@@ -26,7 +26,7 @@ class Fnv {
   uint64_t value() const { return h_ == 0 ? 1 : h_; }
 };
 
-// What a process holds for the node's artifact database between batches.
+// What a process holds for the node's artifact store between batches.
 struct ArtifactBatch {
   std::unordered_map<std::string, std::string> values;  // key -> value
   std::unordered_set<std::string> known;  // keys this process has stored

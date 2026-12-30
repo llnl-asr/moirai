@@ -15,6 +15,8 @@ Checks, in order:
 4. end to end, release and _dbg: moirai-service start, the provenance
    scenario (test/py/test_api.py), moirai-service stop, then
    test/check_provenance.py on the node trace
+5. the artifact store of the dftracer-utils wheel: content goes in, and a
+   second process reads it back
 """
 import ctypes
 import glob
@@ -141,6 +143,18 @@ def main():
         print(run([sys.executable,
                    os.path.join(project, "test", "check_provenance.py"),
                    work, "service", "1"]).stdout.strip())
+
+    step("artifact store")
+    env = clean_env(MOIRAI_LOG_FILE=os.path.join(
+        tempfile.mkdtemp(prefix="moirai-wheel-"), "trace"))
+    uri = run([sys.executable, "-c",
+               "import moirai; assert moirai.HAS_ARTIFACT_STORE; "
+               "moirai.initialize(); print(moirai.store_artifact(b'kept').uri); "
+               "moirai.finalize()"], env=env).stdout.strip()
+    r = run([sys.executable, "-c",
+             "import moirai, sys; print(moirai.read_artifact(*sys.argv[1:]))",
+             uri, env["MOIRAI_LOG_FILE"]], env=env)
+    assert r.stdout.strip() == "b'kept'", r.stdout
     print("PASS")
 
 

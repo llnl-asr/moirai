@@ -6,8 +6,11 @@ its own turn at the node's store, and many producers share it. MOIRAI_TEST_DATA 
 directory of the test's files; MOIRAI_LOG_FILE the trace prefix."""
 import ctypes
 import os
+import shutil
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import moirai
 
@@ -94,16 +97,74 @@ with open(kept, "wb") as f:
     f.write(b"version 2")
 expect(moirai.read_artifact(linked.uri) is None, "a changed file is refused")
 
+# Content stored after a link to it outlives the file, and before it too.
+for order in ("link first", "content first"):
+    both = os.path.join(data, "both.txt")
+    with open(both, "wb") as f:
+        f.write(order.encode())
+    if order == "link first":
+        moirai.store_artifact_file(both)
+    a = moirai.store_artifact(order)
+    moirai.store_artifact_file(both)
+    os.unlink(both)
+    expect(moirai.read_artifact(a.uri) == order.encode(), order)
+
+# A file linked after other content under its sampled key: both can be read.
+twin = os.path.join(data, "twin.bin")
+ours = os.urandom(1 << 20)
+theirs = ours[:12345] + bytes([ours[12345] ^ 0xff]) + ours[12346:]
+with open(twin, "wb") as f:
+    f.write(theirs)
+content, link = moirai.store_artifact(ours), moirai.store_artifact_file(twin)
+expect(moirai.artifact_uri(theirs) == content.uri != link.uri, "a taken key")
+expect(moirai.read_artifact(content.uri) == ours, "content stays under a link")
+expect(moirai.read_artifact(link.uri) == theirs, "a link under a moved key")
+
+# Content past ARTIFACT_FLUSH_BYTES is in the store; a later link hides it not.
+flushed = os.urandom(9 << 20)
+with open(twin, "wb") as f:
+    f.write(flushed)
+content = moirai.store_artifact(flushed)
+moirai.store_artifact_file(twin)
+os.unlink(twin)
+expect(moirai.read_artifact(content.uri) == flushed, "stored content, no file")
+
+# A key whose value cannot be read just now is still taken: other content that
+# samples to it must not be handed the same key.
+node = os.path.join(log_file + ".artifacts", os.uname().nodename)
+away = os.path.join(data, "away")
+known = os.urandom(9 << 20)  # past ARTIFACT_FLUSH_BYTES: in the store at once
+first = moirai.store_artifact(known)
+os.rename(node, away)
+second = moirai.store_artifact(
+    known[:12345] + bytes([known[12345] ^ 0xff]) + known[12346:])
+shutil.rmtree(node)
+os.rename(away, node)
+expect(second.uri != first.uri, "an unreadable key is not reused")
+expect(moirai.read_artifact(first.uri) == known, "the key's own content")
+
+# The same for a link whose file is gone.
+with open(twin, "wb") as f:
+    f.write(theirs[::-1])
+gone = moirai.store_artifact_file(twin)
+os.unlink(twin)
+after = bytearray(theirs[::-1])
+after[12345] ^= 0xff
+expect(moirai.store_artifact(bytes(after)).uri != gone.uri, "a stale link's key")
+expect(moirai.read_artifact(gone.uri) is None, "a stale link stays unread")
+
 # A linked file too large to hash whole is also held to its mtime: an edit
 # between the samples must not pass as the file.
+only = os.urandom(1 << 20)  # not stored, only linked
 large = os.path.join(data, "large.bin")
 with open(large, "wb") as f:
-    f.write(big)
+    f.write(only)
 link = moirai.store_artifact_file(large)
-expect(moirai.read_artifact(link.uri) == big, "read through a large link")
+expect(moirai.read_artifact(link.uri) == only, "read through a large link")
+time.sleep(0.05)  # past the clock tick the file system stamps files with
 with open(large, "r+b") as f:
     f.seek(12345)
-    f.write(b"\x00" if big[12345] else b"\x01")
+    f.write(b"\x00" if only[12345] else b"\x01")
 expect(moirai.read_artifact(link.uri) is None, "an edit between samples")
 
 expect(not moirai.store_artifact_file(os.path.join(data, "none")),
@@ -119,20 +180,23 @@ moirai.entity_type("tool.output", moirai.Role.INTERMEDIATE, "what a tool wrote")
 with moirai.Activity("tool") as act:
     act.generates("tool.output", "call-1", moirai.Store.DATABASE, out.uri)
 
-# A forked child writes to a shard of its own, and the parent reads it.
+# A forked child opens the node's store itself, and the parent reads its content.
 child_content = b"from the child"
-pid = os.fork()  # moirai is idle: its RocksDB threads hold no lock
+pending = os.urandom(1 << 10)
+moirai.store_artifact(pending)
+pid = os.fork()  # moirai is idle: no thread is in the store
 if pid == 0:
-    code = 0 if moirai.store_artifact(child_content) else 1
+    same = moirai.store_artifact(pending).uri == uri_of(pending)
+    code = 0 if moirai.store_artifact(child_content) and same else 1
     moirai.finalize()
     os._exit(code)
 _, status = os.waitpid(pid, 0)
 expect(status == 0, "the forked child")
 expect(moirai.read_artifact(uri_of(child_content)) == child_content,
-       "the parent reads the child's shard")
+       "the parent reads the child's content")
 own = moirai.store_artifact(b"parent after fork")
 expect(moirai.read_artifact(own.uri) == b"parent after fork",
-       "the parent's own shard still works after the fork")
+       "the parent's own store still works after the fork")
 
 moirai.finalize()
 
@@ -140,9 +204,13 @@ moirai.finalize()
 expect(moirai.read_artifact(own.uri, log_file) == b"parent after fork",
        "read by trace prefix after finalize")
 expect(moirai.read_artifact(uri_of(child_content), log_file) == child_content,
-       "the child's shard after finalize")
-shards = os.listdir(log_file + ".artifacts")
-expect(shards == [os.uname().nodename], f"one store per node: {shards}")
+       "the child's content after finalize")
+def stores():
+    """The stores of the nodes; the names with a dot are dftracer-utils' own."""
+    return [d for d in os.listdir(log_file + ".artifacts") if d[0] != "."]
+
+
+expect(stores() == [os.uname().nodename], f"one store per node: {stores()}")
 
 # Many producers on a node, at once, each with its own content.
 PRODUCER = """
@@ -160,5 +228,72 @@ for n in range(12):
         content = (f"producer {n} item {i}" * 500).encode()
         expect(moirai.read_artifact(moirai.artifact_uri(content), log_file)
                == content, f"content of producer {n}")
-shards = os.listdir(log_file + ".artifacts")
-expect(shards == [os.uname().nodename], f"still one store: {shards}")
+expect(stores() == [os.uname().nodename], f"still one store: {stores()}")
+
+# Processes with different content under one sampled key, at once: a read gets
+# one of them, whole, and a key the store has keeps its content.
+COLLIDER = """
+import sys, moirai
+moirai.initialize()
+content = bytearray(1 << 20)
+content[12345] = int(sys.argv[1])
+moirai.store_artifact(bytes(content))
+moirai.finalize()
+"""
+zeros = moirai.artifact_uri(bytes(1 << 20))
+kept_first = None
+for _ in range(5):
+    colliders = [subprocess.Popen([sys.executable, "-c", COLLIDER, str(n)])
+                 for n in range(1, 5)]
+    expect(all(p.wait() == 0 for p in colliders), "a collider failed")
+    now = moirai.read_artifact(zeros, log_file)
+    expected = [bytes(12345) + bytes([n]) + bytes((1 << 20) - 12346)
+                for n in range(1, 5)]
+    expect(now in expected, "a collision")
+    kept_first = kept_first or now
+    expect(now == kept_first, "a key keeps the first content")
+
+# One process stores content and another then links to a file with it: the
+# content outlives the file, whichever batch came last.
+LINKER = """
+import sys, moirai
+moirai.initialize()
+moirai.store_artifact_file(sys.argv[1])
+moirai.finalize()
+"""
+with open(twin, "wb") as f:
+    f.write(b"hook 0")
+expect(subprocess.run([sys.executable, "-c", LINKER, twin]).returncode == 0,
+       "a linker failed")
+twin_uri = moirai.artifact_uri(b"hook 0")
+expect(moirai.read_artifact(twin_uri, log_file) == b"hook 0", "through a link")
+
+# Many short producers, as an agent's hooks are: each leaves a file, and the
+# store merges them while others write and read.
+HOOK = """
+import os, sys, moirai
+moirai.initialize()
+uri = moirai.store_artifact(f"hook {sys.argv[1]}").uri
+moirai.finalize()
+sys.exit(moirai.read_artifact(uri, os.environ["MOIRAI_LOG_FILE"]) is None)
+"""
+
+
+def hook(n):
+    done = subprocess.run([sys.executable, "-c", HOOK, str(n)], check=False,
+                          capture_output=True)
+    return done.returncode == 0 and b"I/O backend" not in done.stderr
+
+
+with ThreadPoolExecutor(12) as pool:
+    expect(all(pool.map(hook, range(100))), "a hook failed or logged")
+for n in range(100):
+    content = f"hook {n}".encode()
+    expect(moirai.read_artifact(moirai.artifact_uri(content), log_file)
+           == content, f"content of hook {n}")
+files = os.listdir(os.path.join(log_file + ".artifacts", os.uname().nodename))
+expect(len(files) < 90, f"the store merges its files: {len(files)}")
+
+os.unlink(twin)
+expect(moirai.read_artifact(twin_uri, log_file) == b"hook 0",
+       "content beside a link to a file that is gone")

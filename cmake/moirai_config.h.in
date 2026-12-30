@@ -13,7 +13,7 @@
  * after installing (moirai-compose): HAS_HDF5/HAS_MPI are then read from its
  * composition at run time, not fixed here. */
 #define MOIRAI_DFTRACER_COMPOSED @MOIRAI_DFTRACER_COMPOSED@
-/* Artifacts are stored (RocksDB, through dftracer-utils). */
+/* Artifacts are stored (in dftracer-utils' key-value store). */
 #define MOIRAI_HAS_ARTIFACT_STORE @MOIRAI_HAS_ARTIFACT_STORE@
 /* Further dftracer features moirai was built with (MOIRAI_DFTRACER_FEATURES),
  * e.g. "CUDA;PAPI"; empty for none. */

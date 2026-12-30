@@ -1,7 +1,7 @@
 """Read the payloads in moirai's artifact store, in process.
 
 A trace holds names and keys; the prompts, replies, tool inputs and outputs and
-the files a tool touched are artifacts, in a RocksDB next to the trace.
+the files a tool touched are artifacts, in a store next to the trace.
 :func:`read_text` is the library interface a consumer uses::
 
     from moirai.agent.artifacts import read_text

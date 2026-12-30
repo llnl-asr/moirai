@@ -165,7 +165,8 @@ entities = {r["args"]["id"]: r["args"] for r in records if r["name"] == "EH"}
 activities = [r for r in records if r.get("cat") == "moirai"]
 for a in activities:
     expect(a["ts"] > 0 and a["dur"] >= 0, f"the span of {a['name']}")
-expect(os.listdir(prefix + ".artifacts") == [os.uname().nodename],
+expect([d for d in os.listdir(prefix + ".artifacts") if d[0] != "."]
+       == [os.uname().nodename],
        "the hooks share the node's artifact store")
 expect(not os.listdir(os.path.join(work, "run", "sessions")) or all(
     n.endswith(".lock")

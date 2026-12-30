@@ -93,6 +93,11 @@ Activity::Activity(const char* name) : event_(name, ActivityType{}) {
   MOIRAI_LOG_DEBUG("Activity %s begins", name);
 }
 
+Activity::Activity(const char* name, uint64_t start_us)
+    : event_(name, dftracer::event_type_of<ActivityType>(), start_us) {
+  MOIRAI_LOG_TRACE();
+}
+
 Activity::~Activity() { MOIRAI_LOG_TRACE(); }
 
 void Activity::relate(Relation relation, const Entity& entity) {
@@ -115,6 +120,11 @@ void Activity::span(uint64_t start_us, uint64_t end_us) {
   MOIRAI_LOG_TRACE();
   event_.update("start_us", start_us);
   event_.update("end_us", end_us);
+}
+
+void Activity::end_at(uint64_t end_us) {
+  MOIRAI_LOG_TRACE();
+  event_.finalize_at(end_us);
 }
 
 Entity Activity::relate(Relation relation, const std::string& type,

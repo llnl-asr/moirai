@@ -28,7 +28,7 @@ log() { echo "[dftracer-wheel] $*"; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# A version requirement (dftracer>=2.2.0.post57.dev0) is a wheel dftracer
+# A version requirement (dftracer>=2.3.0.post49.dev0) is a wheel dftracer
 # publishes, already manylinux and relocatable: download it as users get it.
 # Only a git URL or a path is built here.
 case "$spec" in
