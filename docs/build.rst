@@ -134,8 +134,7 @@ Headers are installed under ``include/moirai``; the Python package under
 Artifact store
 ------------------------------------------
 
-Artifacts need dftracer-utils with RocksDB's headers. They are looked for next
-to dftracer and in the Python environment; otherwise give
-``-DMOIRAI_DFTRACER_UTILS_PREFIX=<prefix>`` and, if the headers are elsewhere,
-``-DMOIRAI_ROCKSDB_INCLUDE_DIR=<dir>``. Without them moirai builds with a
-warning, and artifacts are not stored (``-DMOIRAI_ARTIFACTS=OFF`` asks for that).
+Artifacts need the key-value store of dftracer-utils 0.1.2 or later
+(``pip install dftracer-utils``). It is looked for in the Python environment and
+next to dftracer; otherwise give ``-DMOIRAI_DFTRACER_UTILS_PREFIX=<prefix>``.
+Without it moirai builds with a warning, and artifacts are not stored (``-DMOIRAI_ARTIFACTS=OFF`` asks for that).

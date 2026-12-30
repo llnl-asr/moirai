@@ -5,7 +5,8 @@
 # the pin is the pre-release dftracer's develop publishes to PyPI with
 # dftracer-modules (2.3.0.post49.dev0). Naming a pre-release lets pip pick
 # pre-releases of dftracer without --pre. Replace it with the first release.
-requires = ["scikit-build-core>=0.10", "pybind11>=2.12", "dftracer>=2.3.0.post49.dev0"]
+# dftracer-utils has the key-value store of the artifacts, since 0.1.2.
+requires = ["scikit-build-core>=0.10", "pybind11>=2.12", "dftracer>=2.3.0.post49.dev0", "dftracer-utils>=0.1.2"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -35,6 +36,7 @@ classifiers = [
 dependencies = [
   "dftracer[modules]>=2.3.0.post49.dev0",
   "dftracer-modules>=2.3.0.post49.dev0",
+  "dftracer-utils>=0.1.2",
 ]
 
 [project.urls]

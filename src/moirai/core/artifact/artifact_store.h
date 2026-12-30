@@ -13,23 +13,22 @@ namespace moirai {
 /**
  * Large content next to a trace, so that provenance holds only its key.
  *
- * <log_file>.artifacts/<host>/ is a RocksDB of dftracer-utils, one per node as
- * the trace is, for all its producers. RocksDB has one open writer at a time,
- * so no producer keeps it open: a put waits in memory, and a batch takes the
- * database, writes and closes it, waiting for the producers before it. Content
- * is durable from that batch on: at ARTIFACT_FLUSH_BYTES and at finalize.
+ * <log_file>.artifacts/<host>/ is a key-value store of dftracer-utils, one per
+ * node as the trace is, for all its producers. A put waits in memory, and a
+ * batch opens the store, compares with what is there, writes and closes it.
+ * dftracer-utils orders the producers. Others see content from that batch on:
+ * at ARTIFACT_FLUSH_BYTES and at finalize.
  *
  * A key is 16 hex digits, moirai's FNV-1a of the size and a constant-size
  * sample of the content (all of it, up to 64 KiB). Sampling lets different
  * content share a key, so a put that finds a key it stored compares: the same
- * content is a duplicate, other content takes the next key. Two processes can
- * only find that out when the second one's batch arrives, after it has handed
- * out the key: its content is then kept under <key>-<pid>, and a read of the
- * key gets the first.
+ * content is a duplicate, other content takes the next key. Between processes
+ * that is found out only when a batch arrives, after its key was handed out:
+ * the store keeps both contents, and a read of the key gets one of them, whole.
  *
- * A transient artifact's content is in the database. A persistent one is a
- * link: the file's path, size and mtime, so a read can tell that the file has
- * since changed.
+ * A transient artifact's content is in the store. A persistent one is a
+ * link: the file's path, size, mtime and sampled key, so a read can tell that
+ * the file has since changed. A read takes content over a link.
  */
 class ArtifactStore {
  public:
@@ -45,11 +44,14 @@ class ArtifactStore {
   static std::string root_of(const std::string& log_file);
 
  private:
-  // A forked child starts with nothing of its parent's.
+  // A forked child starts with nothing of its parent's. A fork while another
+  // thread is in this store or dftracer-utils' can leave the child waiting.
   void after_fork();
   void add(const std::string& key, std::string value);
   void flush();
   bool find(const std::string& key, std::string* value);
+  // The key for content that samples to key. stored: its content is there.
+  uint64_t key_for(uint64_t key, std::string_view content, bool* stored);
 
   std::mutex mtx_;
   std::string root_;

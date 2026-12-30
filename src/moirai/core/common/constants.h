@@ -1,5 +1,6 @@
 #ifndef MOIRAI_CORE_COMMON_CONSTANTS_H
 #define MOIRAI_CORE_COMMON_CONSTANTS_H
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 
@@ -38,12 +39,17 @@ constexpr uint64_t SAMPLE_BLOCK = 1 << 10;
 constexpr uint64_t SAMPLE_COUNT = 64;
 
 constexpr size_t READ_BLOCK = 1 << 20;
-// Puts wait in memory for this many bytes, then go to the node's database.
+// Puts wait in memory for this many bytes, then go to the node's store.
 constexpr size_t ARTIFACT_FLUSH_BYTES = 8 << 20;
-// How long a batch waits for the producers before it on the node, in ms.
-constexpr int ARTIFACT_WAIT_MS = 120000;
-constexpr int ARTIFACT_WAIT_STEP_MS = 5;
-// Large values go to blob files, away from the LSM tree.
-constexpr uint64_t ARTIFACT_MIN_BLOB = 4096;
+constexpr int ARTIFACT_TRIES = 10;
+constexpr std::chrono::milliseconds ARTIFACT_RETRY_STEP{10};
+// Where artifacts are in the store, and the version of what ArtifactValue says.
+constexpr const char* ARTIFACT_NAMESPACE = "moirai.artifacts";
+constexpr uint32_t ARTIFACT_FORMAT = 1;
+constexpr const char* ARTIFACT_DATA_SUFFIX = ".dfs";
+constexpr size_t ARTIFACT_PART_BYTES = 256 << 20;
+// Past this many files below this size, a batch merges them.
+constexpr size_t ARTIFACT_PACK_FILES = 64;
+constexpr uint64_t ARTIFACT_PACK_BYTES = 64 << 20;
 }  // namespace moirai
 #endif  // MOIRAI_CORE_COMMON_CONSTANTS_H

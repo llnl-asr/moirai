@@ -4,17 +4,29 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
-#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <random>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #if MOIRAI_HAS_ARTIFACT_STORE
-#include <dftracer/utils/index/store/database.h>
+#include <dftracer/utils/store/c_api.h>
+
+// From dftracer/utils/common/logging.h, which needs C++20. Weak, so that
+// libmoirai loads with a dftracer-utils that has other loggers.
+namespace dftracer::utils::common::logger {
+enum class Level : int;
+__attribute__((weak)) Level level();
+__attribute__((weak)) void set_level(Level level);
+__attribute__((weak)) const char* level_name(Level level);
+}  // namespace dftracer::utils::common::logger
 #endif
 
 namespace moirai {
@@ -73,8 +85,6 @@ Artifact artifact_of(uint64_t key, uint64_t size, Lifetime lifetime) {
 
 #if MOIRAI_HAS_ARTIFACT_STORE
 namespace {
-using Database = dftracer::utils::index::store::RocksDatabase;
-
 bool read_file(const std::string& path, std::string* content) {
   std::ifstream in(path, std::ios::binary);
   if (!in) return false;
@@ -100,30 +110,40 @@ uint64_t next_key(uint64_t key, uint64_t attempt) {
   return fnv.value();
 }
 
-std::string link_value(const std::string& path, uint64_t size) {
+bool is_link(const std::string& value) {
+  return !value.empty() && value[0] == static_cast<char>(ArtifactValue::LINK);
+}
+
+// A link has a key of its own in the store, so it never replaces content.
+std::string link_key(const std::string& key) { return key + "/link"; }
+
+std::string link_value(const std::string& path, uint64_t key, uint64_t size) {
   return std::string(1, static_cast<char>(ArtifactValue::LINK)) +
          std::to_string(size) + ":" + std::to_string(mtime_of(path)) + ":" +
+         hex_of(key) + ":" +
          std::filesystem::absolute(path).lexically_normal().string();
 }
 
 // A value's content: its own, or that of the file it links to if that is
 // still the file: same key, and past SAMPLE_FULL, where the key is of samples
 // and an edit between them would not show, the same mtime too.
-bool value_content(const std::string& value, const std::string& hex,
-                   std::string* content) {
+bool value_content(const std::string& value, std::string* content) {
   if (value.empty()) return false;
   if (value[0] == static_cast<char>(ArtifactValue::CONTENT)) {
     content->assign(value, 1, std::string::npos);
     return true;
   }
-  if (value[0] != static_cast<char>(ArtifactValue::LINK)) return false;
-  const size_t a = value.find(':'), b = value.find(':', a + 1);
-  if (a == std::string::npos || b == std::string::npos) return false;
+  if (!is_link(value)) return false;
+  const size_t a = value.find(':'), b = value.find(':', a + 1),
+               c = value.find(':', b + 1);
+  if (a == std::string::npos || b == std::string::npos ||
+      c == std::string::npos)
+    return false;
   const uint64_t size = std::stoull(value.substr(1, a - 1));
-  const std::string path = value.substr(b + 1);
+  const std::string path = value.substr(c + 1);
   std::string bytes;
   if (!read_file(path, &bytes) || bytes.size() != size ||
-      hex_of(key_of(bytes)) != hex)
+      hex_of(key_of(bytes)) != value.substr(b + 1, c - b - 1))
     return false;
   if (size > SAMPLE_FULL &&
       std::to_string(mtime_of(path)) != value.substr(a + 1, b - a - 1))
@@ -132,52 +152,244 @@ bool value_content(const std::string& value, const std::string& hex,
   return true;
 }
 
-// Whether a stored value is this content. Only a key already taken gets here,
-// so the comparison sampling saved is paid only by real duplicates.
-bool same_content(const std::string& value, const std::string& hex,
-                  std::string_view content) {
-  std::string stored;
-  return value_content(value, hex, &stored) && stored == content;
+struct Release {
+  void operator()(dftu_store_t* p) const { dftu_store_free(p); }
+  void operator()(dftu_store_ns_t* p) const { dftu_store_ns_free(p); }
+  void operator()(dftu_store_batch_t* p) const { dftu_store_batch_free(p); }
+  void operator()(dftu_store_snapshot_t* p) const {
+    dftu_store_snapshot_free(p);
+  }
+  void operator()(dftu_store_value_t* p) const { dftu_store_value_free(p); }
+};
+template <typename T>
+using Handle = std::unique_ptr<T, Release>;
+
+// The C API reads no DFTRACER_UTILS_LOG_LEVEL, and at its default level, info,
+// the store writes to the application's stderr. Another level stays.
+void set_store_log_level() {
+  namespace logger = dftracer::utils::common::logger;
+  constexpr int INFO = 2, WARN = 3, OFF = 5;
+  if (!logger::level || !logger::set_level || !logger::level_name ||
+      logger::level() != static_cast<logger::Level>(INFO))
+    return;
+  logger::set_level(static_cast<logger::Level>(WARN));
+  const char* wanted = std::getenv("DFTRACER_UTILS_LOG_LEVEL");
+  for (int i = 0; wanted != nullptr && i <= OFF; ++i) {
+    const auto level = static_cast<logger::Level>(i);
+    if (std::strcmp(wanted, logger::level_name(level)) == 0 ||
+        (i == OFF && std::strcmp(wanted, "none") == 0))
+      logger::set_level(level);
+  }
 }
 
-void configure(Database& db) {
-  db.set_cf_options_override(
-      [](const std::string&, ::rocksdb::ColumnFamilyOptions& options) {
-        options.enable_blob_files = true;
-        options.min_blob_size = ARTIFACT_MIN_BLOB;
-        options.blob_compression_type = ::rocksdb::kZSTD;
-        options.compression = ::rocksdb::kZSTD;
-      });
+std::string unique_token() {
+  std::random_device random;
+  return hex_of(static_cast<uint64_t>(random()) << 32 | random());
 }
 
-// RocksDB's thread pools are global and threads do not survive fork: in a
-// child the pools count threads that are gone, so a close waits forever for
-// background work nobody runs. Growing them past the stale count starts real
-// ones. (A fork while a pool's lock is held is not covered: fork with RocksDB
-// idle, as with any library's threads.)
-void restart_thread_pools(::rocksdb::Env* env) {
-  static pid_t pool_pid = -1;
-  const pid_t pid = ::getpid();
-  if (pool_pid == pid) return;
-  const bool forked = pool_pid != -1;
-  pool_pid = pid;
-  if (!forked) return;
-  for (auto priority :
-       {::rocksdb::Env::Priority::BOTTOM, ::rocksdb::Env::Priority::LOW,
-        ::rocksdb::Env::Priority::HIGH})
-    env->SetBackgroundThreads(env->GetBackgroundThreads(priority) + 8,
-                              priority);
+const uint8_t* bytes_of(std::string_view s) {
+  return reinterpret_cast<const uint8_t*>(s.data());
 }
 
-// RocksDatabase::open throws as well as it returns false, and a held lock is
-// nothing exceptional here: it is another producer's turn.
-bool try_open(Database& db, const std::string& path,
-              Database::OpenMode mode = Database::OpenMode::ReadWrite) {
-  try {
-    return db.open(path, mode);
-  } catch (const std::exception&) {
+// The names of a store's data files, and how many are small.
+struct DataFiles {
+  std::unordered_set<std::string> names;
+  size_t small = 0;
+};
+
+DataFiles data_files(const std::string& path) {
+  DataFiles files;
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator(path, ec)) {
+    if (entry.path().extension() != ARTIFACT_DATA_SUFFIX) continue;
+    files.names.insert(entry.path().filename().string());
+    std::error_code gone;
+    const auto size = entry.file_size(gone);
+    if (!gone && size < ARTIFACT_PACK_BYTES) ++files.small;
+  }
+  return files;
+}
+
+// One node's artifacts. A call that fails returns false, and error() says why.
+class NodeStore {
+ public:
+  ~NodeStore() { dftu_error_release(&error_); }
+
+  bool open(const std::string& path) {
+    static std::once_flag once;
+    std::call_once(once, set_store_log_level);
+    const DataFiles before = data_files(path);
+    dftu_store_t* store = nullptr;
+    if (dftu_store_open(path.c_str(), &store, &error_) != DFTU_OK) return false;
+    store_.reset(store);
+    dftu_store_ns_t* ns = nullptr;
+    // Shared: the namespace holds the keys of every producer. Not durable, as
+    // the trace is not: a machine crash can lose the last batches.
+    if (dftu_store_ns(store, ARTIFACT_NAMESPACE, ARTIFACT_FORMAT,
+                      DFTU_STORE_FOLD_NONE, 0, 1, &ns, &error_) != DFTU_OK)
+      return false;
+    ns_.reset(ns);
+    dftu_store_snapshot_t* snapshot = nullptr;
+    if (dftu_store_refresh(store, &error_) != DFTU_OK ||
+        dftu_store_snapshot(store, &snapshot, &error_) != DFTU_OK)
+      return false;
+    snapshot_.reset(snapshot);
+    // The store lists its files, then opens them, and leaves out one that a
+    // pack deleted in between: its keys would read as missing.
+    const DataFiles after = data_files(path);
+    for (const std::string& name : before.names) {
+      if (after.names.count(name) != 0) continue;
+      problem_ = "its files were merged during the open";
+      return false;
+    }
+    return true;
+  }
+
+  // found is whether the key is there, as of open().
+  bool get(const std::string& key, std::string* value, bool* found) {
+    value->clear();
+    if (!append(key, value, found)) return false;
+    if (!*found || value->empty() ||
+        value->front() != static_cast<char>(ArtifactValue::PARTS))
+      return true;
+    const std::string head = std::move(*value);
+    const size_t colon = head.find(':');
+    char* end = nullptr;
+    const uint64_t parts = std::strtoull(head.c_str() + 1, &end, 10);
+    value->clear();
+    *found =
+        parts > 0 && colon != std::string::npos && end == head.c_str() + colon;
+    for (uint64_t i = 0; *found && i < parts; ++i)
+      if (!append(part_key(key, head.substr(colon + 1), i), value, found))
+        return false;
+    return true;
+  }
+
+  // Content under a sampled key goes in parts of this put's own, and the key
+  // names them: two processes that put other content under one key at once
+  // neither mix nor overwrite it. taken: the key keeps what it has.
+  bool put(const std::string& key, const std::string& value, bool taken) {
+    if (!taken && value.size() <= SAMPLE_FULL) return add(key, value);
+    const std::string token = unique_token();
+    uint64_t parts = 0;
+    for (size_t at = 0; at < value.size(); at += ARTIFACT_PART_BYTES)
+      if (!add(part_key(key, token, parts++),
+               std::string_view(value).substr(at, ARTIFACT_PART_BYTES)))
+        return false;
+    return taken || add(key, static_cast<char>(ArtifactValue::PARTS) +
+                                 std::to_string(parts) + ":" + token);
+  }
+
+  // Once true, every process sees all that was put.
+  bool commit() {
+    return write() && dftu_store_close(store_.get(), &error_) == DFTU_OK;
+  }
+
+  // Merges the small files batches leave: a lookup of a new key opens each.
+  bool pack() {
+    dftu_store_pack_options options;
+    dftu_store_pack_options_init(&options);
+    options.small_file_bytes = ARTIFACT_PACK_BYTES;
+    // The store would keep a replaced file while any other is younger than
+    // this, so for good under steady use. open() copes with the deletes.
+    options.keep_seconds = 0;
+    dftu_store_pack_report report;
+    return dftu_store_pack(store_.get(), &options, &report, &error_) == DFTU_OK;
+  }
+
+  const char* error() const {
+    return error_.message == nullptr ? problem_ : error_.message;
+  }
+
+ private:
+  static constexpr dftu_store_scope ROOT = {DFTU_STORE_SCOPE_ROOT, nullptr, 0};
+
+  static std::string part_key(const std::string& key, const std::string& token,
+                              uint64_t part) {
+    return key + "/" + token + "/" + std::to_string(part);
+  }
+
+  bool append(const std::string& key, std::string* value, bool* found) {
+    dftu_store_value_t* got = nullptr;
+    if (dftu_store_snapshot_get(snapshot_.get(), ns_.get(), &ROOT,
+                                bytes_of(key), key.size(), &got,
+                                &error_) != DFTU_OK)
+      return false;
+    const Handle<dftu_store_value_t> owned(got);
+    *found = got != nullptr;
+    if (*found) {
+      const dftu_store_bytes bytes = dftu_store_value_bytes(got);
+      value->append(reinterpret_cast<const char*>(bytes.data), bytes.size);
+    }
+    return true;
+  }
+
+  // The store refuses a commit over 1 GiB, so a commit holds one part at most.
+  bool add(const std::string& key, std::string_view value) {
+    if (batch_bytes_ + value.size() > ARTIFACT_PART_BYTES && !write())
+      return false;
+    batch_bytes_ += value.size();
+    if (!batch_) {
+      dftu_store_batch_t* batch = nullptr;
+      if (dftu_store_batch(store_.get(), ns_.get(), &ROOT, 0, nullptr, 0,
+                           &batch, &error_) != DFTU_OK)
+        return false;
+      batch_.reset(batch);
+    }
+    return dftu_store_batch_put(batch_.get(), bytes_of(key), key.size(),
+                                bytes_of(value), value.size(),
+                                &error_) == DFTU_OK;
+  }
+
+  // Hands the batch to the store's writer; close() shows it.
+  bool write() {
+    if (!batch_) return true;
+    batch_bytes_ = 0;
+    dftu_store_batch_t* batch = batch_.release();
+    return dftu_store_batch_commit(&batch, 1, &error_) == DFTU_OK;
+  }
+
+  dftu_error error_ = DFTU_ERROR_INIT;
+  const char* problem_ = "unknown error";
+  Handle<dftu_store_t> store_;
+  Handle<dftu_store_ns_t> ns_;
+  Handle<dftu_store_snapshot_t> snapshot_;
+  Handle<dftu_store_batch_t> batch_;
+  size_t batch_bytes_ = 0;
+};
+
+// Stores the values under path; false: some may not be stored. Writing a
+// value again is safe, as what is there already is left out.
+bool write_batch(const std::string& path,
+                 const std::unordered_map<std::string, std::string>& values,
+                 std::string* error) {
+  NodeStore store;
+  bool ok = store.open(path);
+  for (auto entry = values.begin(); ok && entry != values.end(); ++entry) {
+    const auto& [key, value] = *entry;
+    std::string stored;
+    bool found = false;
+    ok = store.get(key, &stored, &found);
+    if (ok && found && stored == value) continue;
+    // The newest link wins: the file is what a reader will need to find.
+    const bool taken = found && !is_link(value);
+    if (ok && taken)
+      MOIRAI_LOG_WARN("artifact %s: another process has other content",
+                      key.c_str());
+    ok = ok && store.put(key, value, taken);
+  }
+  if (!ok || !store.commit()) {
+    *error = store.error();
     return false;
   }
+  if (data_files(path).small > ARTIFACT_PACK_FILES && !store.pack())
+    MOIRAI_LOG_WARN("artifact store %s: pack: %s", path.c_str(), store.error());
+  return true;
+}
+
+// A merge deletes its files one by one: longer waits outlast a slow one.
+void pause_before(int attempt) {
+  std::this_thread::sleep_for(ARTIFACT_RETRY_STEP * attempt);
 }
 
 std::string hostname() {
@@ -191,57 +403,31 @@ void ArtifactStore::after_fork() {
   const pid_t pid = ::getpid();
   if (pid == pid_) return;
   pid_ = pid;
+  for (const auto& entry : batch_.values)
+    batch_.known.erase(entry.first.substr(0, entry.first.find('/')));
   batch_.clear_values();
 }
 
 void ArtifactStore::add(const std::string& key, std::string value) {
   batch_.bytes += value.size();
   batch_.known.insert(key);
-  batch_.values[key] = std::move(value);
+  batch_.values[is_link(value) ? link_key(key) : key] = std::move(value);
   if (batch_.bytes >= ARTIFACT_FLUSH_BYTES) flush();
 }
 
 void ArtifactStore::flush() {
   if (batch_.values.empty()) return;
   ::mkdir(root_.c_str(), 0700);
-  // The node's producers take turns; if this one never gets its turn, it must
-  // not lose what it holds.
-  std::string path = root_ + "/" + hostname();
-  Database db;
-  configure(db);
-  bool opened = false;
-  for (int waited = 0;
-       !(opened = try_open(db, path)) && waited < ARTIFACT_WAIT_MS;
-       waited += ARTIFACT_WAIT_STEP_MS)
-    std::this_thread::sleep_for(
-        std::chrono::milliseconds(ARTIFACT_WAIT_STEP_MS));
-  if (!opened) {
-    path += "-" + std::to_string(pid_);
-    if (!try_open(db, path)) {
-      MOIRAI_LOG_WARN("artifact store: cannot open %s", path.c_str());
-      return;
-    }
+  const std::string path = root_ + "/" + hostname();
+  std::string error;
+  for (int attempt = 0; attempt < ARTIFACT_TRIES; ++attempt) {
+    pause_before(attempt);
+    if (!write_batch(path, batch_.values, &error)) continue;
+    batch_.clear_values();
+    return;
   }
-  restart_thread_pools(db.get()->GetEnv());
-  // One key at a time: each stands alone, and RocksDB's WriteBatch is not among
-  // the symbols dftracer-utils exports.
-  for (const auto& entry : batch_.values) {
-    std::string stored, key = entry.first;
-    if (db.get(key, &stored).ok()) {
-      std::string content;
-      if (stored == entry.second ||
-          (value_content(entry.second, key, &content) &&
-           same_content(stored, key, content)))
-        continue;
-      MOIRAI_LOG_WARN("artifact %s: another process has other content",
-                      key.c_str());
-      key += "-" + std::to_string(pid_);
-    }
-    if (!db.put(key, entry.second).ok())
-      MOIRAI_LOG_WARN("artifact %s: put failed", key.c_str());
-  }
-  db.close();
-  batch_.clear_values();
+  // What is not stored stays in the batch, for the next flush.
+  MOIRAI_LOG_WARN("artifact store %s: %s", path.c_str(), error.c_str());
 }
 
 bool ArtifactStore::find(const std::string& key, std::string* value) {
@@ -250,17 +436,49 @@ bool ArtifactStore::find(const std::string& key, std::string* value) {
     *value = held->second;
     return true;
   }
+  // Content anywhere is better than a link, whose file may be gone.
+  std::string link;
+  held = batch_.values.find(link_key(key));
+  if (held != batch_.values.end()) link = held->second;
   std::error_code ec;
   for (const auto& entry : std::filesystem::directory_iterator(root_, ec)) {
     if (!entry.is_directory(ec)) continue;
-    // Read-only takes no lock: a writer may be at work.
-    Database db;
-    configure(db);
-    if (try_open(db, entry.path().string(), Database::OpenMode::ReadOnly) &&
-        db.get(key, value).ok())
-      return true;
+    // An attempt fails when another process merges the files meanwhile.
+    for (int attempt = 0; attempt < ARTIFACT_TRIES; ++attempt) {
+      pause_before(attempt);
+      NodeStore store;
+      bool found = false, linked = false;
+      std::string stored_link;
+      if (!store.open(entry.path().string()) ||
+          !store.get(key, value, &found) ||
+          (!found && !store.get(link_key(key), &stored_link, &linked)))
+        continue;
+      if (found) return true;
+      if (linked && link.empty()) link = std::move(stored_link);
+      break;
+    }
   }
-  return false;
+  *value = std::move(link);
+  return !value->empty();
+}
+
+uint64_t ArtifactStore::key_for(uint64_t key, std::string_view content,
+                                bool* stored) {
+  *stored = false;
+  // Other content under a key, which sampling allows, moves this one on.
+  for (uint64_t attempt = 1; batch_.known.count(hex_of(key)) != 0; ++attempt) {
+    std::string value, held;
+    const bool readable =
+        find(hex_of(key), &value) && value_content(value, &held);
+    // Up to SAMPLE_FULL the key is of all the content, so it is the same.
+    if (!readable && content.size() <= SAMPLE_FULL) break;
+    if (readable && held == content) {
+      *stored = !is_link(value);
+      break;
+    }
+    key = next_key(key, attempt);
+  }
+  return key;
 }
 
 ArtifactStore::~ArtifactStore() {
@@ -274,18 +492,13 @@ Artifact ArtifactStore::put(std::string_view content) {
     return artifact_of(key, content.size(), MOIRAI_ARTIFACT_TRANSIENT);
   std::lock_guard<std::mutex> lock(mtx_);
   after_fork();
-  // Stored once: the same content is the same key. A key taken by other
-  // content, which sampling allows, moves on rather than lose either.
-  for (uint64_t attempt = 1; batch_.known.count(hex_of(key)) != 0; ++attempt) {
-    const std::string hex = hex_of(key);
-    std::string value;
-    if (find(hex, &value) && same_content(value, hex, content))
-      return artifact_of(key, content.size(), MOIRAI_ARTIFACT_TRANSIENT);
-    key = next_key(key, attempt);
+  bool stored = false;
+  key = key_for(key, content, &stored);
+  if (!stored) {
+    std::string value(1, static_cast<char>(ArtifactValue::CONTENT));
+    value.append(content);
+    add(hex_of(key), std::move(value));
   }
-  std::string value(1, static_cast<char>(ArtifactValue::CONTENT));
-  value.append(content);
-  add(hex_of(key), std::move(value));
   return artifact_of(key, content.size(), MOIRAI_ARTIFACT_TRANSIENT);
 }
 
@@ -306,8 +519,13 @@ Artifact ArtifactStore::put_file(const std::string& path, Lifetime lifetime) {
   if (writable_) {
     std::lock_guard<std::mutex> lock(mtx_);
     after_fork();
-    // The newest link wins: the file is what a reader will need to find.
-    add(hex_of(key), link_value(path, size));
+    std::string bytes;
+    bool stored = false;
+    const uint64_t sampled = key;
+    // Read whole only for a key already taken, to compare.
+    if (batch_.known.count(hex_of(key)) != 0 && read_file(path, &bytes))
+      key = key_for(key, bytes, &stored);
+    if (!stored) add(hex_of(key), link_value(path, sampled, size));
   }
   return artifact_of(key, size, MOIRAI_ARTIFACT_PERSISTENT);
 }
@@ -319,7 +537,7 @@ bool ArtifactStore::read(const std::string& uri, std::string* content) {
   std::lock_guard<std::mutex> lock(mtx_);
   after_fork();
   std::string value;
-  return find(key, &value) && value_content(value, key, content);
+  return find(key, &value) && value_content(value, content);
 }
 #else
 void ArtifactStore::after_fork() {}

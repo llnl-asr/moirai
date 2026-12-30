@@ -39,8 +39,8 @@ Step 1: install
 wrapper (``moirai.agent.run``), ``libmoirai`` and the ``moirai-service`` command.
 From source, see :doc:`build`.
 
-The artifact store needs dftracer-utils and RocksDB's headers when moirai is
-**built**. Without them moirai builds with a warning and payloads are addressed but
+The artifact store needs dftracer-utils 0.1.2 or later when moirai is
+**built**. Without it moirai builds with a warning and payloads are addressed but
 not stored, so every prompt and reply reads back empty. Check after installing:
 
 .. code-block:: bash
@@ -226,17 +226,17 @@ The trace is dftracer records on moirai's own layer (``"type":128``); see
 :doc:`trace_format`. Read it with dftracer-utils' ``TraceViewer`` for a finished
 trace, or ``LiveTraceViewer``, which reads only the verified-whole part of a trace
 that is still being written (an unfinished tail is ignored, a hole is waited for,
-growth shows on the next ``refresh()``):
+growth shows in the next ``snapshot()``):
 
 .. code-block:: python
 
-   from dftracer.utils import LiveTraceViewer
+   from dftracer.utils.trace import LiveTraceViewer
 
-   view = LiveTraceViewer(["agent-run/trace_host.pfw.gz",
+   live = LiveTraceViewer(["agent-run/trace_host.pfw.gz",
                            "agent-run/trace-ab12-spill.pfw.gz"])
-   for batch in view.stream(batch_size=65536):
-       ...                      # Arrow batches of records
-   view.refresh()               # later
+   view = live.snapshot()       # a TraceViewer of what is whole so far
+   for new in live.follow(interval=5):
+       ...                      # a TraceViewer of only the new rows
 
 Ask for a record schema that declares moirai's fields. By default dftracer-utils
 returns the fields its own schema knows as typed columns and drops the rest --

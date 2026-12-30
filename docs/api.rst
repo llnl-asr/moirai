@@ -171,9 +171,8 @@ Entities can be given as ``Entity`` objects, ids, or ``(type, key)`` /
 Artifacts
 ------------------------------------------
 
-An artifact is content too large for a trace, kept next to it, in a RocksDB of
-dftracer-utils: a store in C++,
-with C and Python adapters. An entity holds its key as its URI, so the trace
+An artifact is content too large for a trace, kept next to it, in a key-value
+store of dftracer-utils: a store in C++, with C and Python adapters. An entity holds its key as its URI, so the trace
 holds only ``artifact://<16 hex digits>``.
 
 .. code-block:: python
@@ -209,22 +208,27 @@ holds only ``artifact://<16 hex digits>``.
 Lifetime
    ``TRANSIENT`` content goes away, so it is stored. ``PERSISTENT`` content
    stays where it is, so only a link is stored: path, size and mtime. A read
-   through a link returns nothing if the file is gone or has changed.
+   through a link returns nothing if the file is gone or has changed. Content
+   that is also stored is read from the store, not through the link.
 
 Keys
    FNV-1a, as moirai's ids, of the size and the content; past 64 KiB, of 64
    blocks of 1 KiB spread over it, so a key costs about the same at any size.
    Content is stored once. Because a key is of a sample, two large contents can
    share one: a process that finds a key it stored compares them, and other
-   content takes the next key. Between two processes that is found out only at
-   the second one's batch, which keeps its content under ``<key>-<pid>``, while
-   a read of the key gets the first. A key is not a proof of equality between
+   content takes the next key. Between two processes that is found out only at a
+   batch: the store keeps both contents, and a read of the key gets one of them,
+   whole. A key is not a proof of equality between
    runs. A persistent file past 64 KiB is also held to its
    mtime, as an edit between samples would not change its key.
 
-The store is one database per node, ``<MOIRAI_LOG_FILE>.artifacts/<host>``, for
-all its producers. RocksDB has one open writer at a time, so a put waits in
-memory, and a batch takes the database, writes and closes it, waiting its turn:
-content is durable from that batch on, at 8 MiB and at ``finalize``. Tracing off
+The store is one directory per node, ``<MOIRAI_LOG_FILE>.artifacts/<host>``, for
+all its producers. A put waits in memory, and a batch opens the store, writes
+and closes it: other processes see content from that batch on, at 8 MiB and at
+``finalize``. The file system needs advisory locks (``flock``). Tracing off
 (``MOIRAI_ENABLE=0``), or built without dftracer-utils, artifacts get their key
 and are not stored.
+
+Artifacts that a moirai before dftracer-utils 0.1 stored are in RocksDB, which
+dftracer-utils no longer has, and this moirai does not read them. Read them with
+the moirai that wrote them.

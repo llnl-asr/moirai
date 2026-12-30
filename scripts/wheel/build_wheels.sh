@@ -142,10 +142,11 @@ export CIBW_BUILD_FRONTEND="build; args: --no-isolation --skip-dependency-check"
 # there (a git build is not on PyPI).
 # One directory per interpreter, and the file itself is installed: by name,
 # pip would prefer dftracer's final releases on PyPI, which lack the API.
-# Its own dependencies (pydftracer, dftracer-utils) still come from PyPI.
+# Its own dependencies (pydftracer, dftracer-utils) still come from PyPI;
+# dftracer-utils is also named for the build, for the store of the artifacts.
 DFTRACER_WHEELS='/tmp/dftracer-wheel/$(python -c "import sys; print(sys.implementation.cache_tag)")'
 INSTALL_DFTRACER="pip install $DFTRACER_WHEELS/dftracer-*.whl"
-export CIBW_BEFORE_BUILD="pip install scikit-build-core pybind11 wheel auditwheel patchelf 'cmake>=3.24' ninja && bash /project/scripts/wheel/build_dftracer_wheel.sh '$DFTRACER_SPEC' $DFTRACER_WHEELS && $INSTALL_DFTRACER"
+export CIBW_BEFORE_BUILD="pip install scikit-build-core pybind11 wheel auditwheel patchelf 'cmake>=3.24' ninja 'dftracer-utils>=0.1.2' && bash /project/scripts/wheel/build_dftracer_wheel.sh '$DFTRACER_SPEC' $DFTRACER_WHEELS && $INSTALL_DFTRACER"
 export CIBW_ENVIRONMENT="CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 # Show the build's own output: a failing CMake configure is otherwise only
 # an exit code.
