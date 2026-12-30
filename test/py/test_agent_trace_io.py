@@ -164,10 +164,12 @@ def records():
 
 def wanted(recs):
     names = [r["name"] for r in recs if r.get("cat") == "moirai"]
-    ends = [r for r in recs if r["name"] == "end" and r.get("cat") == "dftracer"
-            and r.get("pid", 0) != 0]
-    return names.count("tool.Bash") == 3 and len(ends) >= 3 and any(
-        r["name"] == "write" for r in recs)
+    files = {r["args"]["value"] for r in recs if r["name"] == "FH"
+             and os.path.basename(r["args"]["name"]) == "out.txt"}
+    # A process's calls come after its end record; close is a call's last.
+    closers = {r["pid"] for r in recs if r["name"] == "close"
+               and r["args"].get("fhash") in files}
+    return names.count("tool.Bash") == 3 and len(closers) >= 2
 
 
 deadline = time.monotonic() + 30
@@ -192,7 +194,7 @@ def generated(activity):
 procs = [e for a in calls for e in generated(a) if e["type"] == "tool.process"]
 expect(len(procs) == 1, f"one tool.process, for the one traced call: {procs}")
 span = [a for a in calls if procs[0]["id"] in
-        a["args"]["relations"]["generated"]][0]["args"]
+        a["args"]["relations"]["generated"]][0]
 host, root = procs[0]["uri"][len("process://"):].split("/")
 root = int(root)
 expect(host == socket.gethostname(), "the process is on this host")

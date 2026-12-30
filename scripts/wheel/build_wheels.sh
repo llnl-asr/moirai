@@ -6,12 +6,12 @@
 # installs it first, and the repair step keeps its libraries out of moirai's
 # wheel (repair_wheel.sh).
 #
-#   scripts/wheel/build_wheels.sh                     # 3.9 .. 3.14, glibc 2.28
+#   scripts/wheel/build_wheels.sh                     # 3.10 .. 3.14, glibc 2.28
 #   scripts/wheel/build_wheels.sh --python 3.12       # subset
 #   scripts/wheel/build_wheels.sh --list              # show plan and exit
 #
 # Options:
-#   --python LIST     comma/space separated python versions (default 3.9 .. 3.14)
+#   --python LIST     comma/space separated python versions (default 3.10 .. 3.14)
 #   --glibc VERSION   manylinux glibc baseline: 2.28 (default) | 2.34
 #   --arch ARCH       x86_64 (default) | aarch64
 #   --output DIR      wheel output directory (default <repo>/wheelhouse)
@@ -37,14 +37,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-PYTHONS="3.9 3.10 3.11 3.12 3.13 3.14"
+PYTHONS="3.10 3.11 3.12 3.13 3.14"
 GLIBC="2.28"
 ARCH="x86_64"
 OUTPUT="$PROJECT_DIR/wheelhouse"
 RUN_TESTS=1
 LIST_ONLY=0
 CIBW_VERSION="${CIBW_VERSION:-3.2.1}"
-DFTRACER_SPEC="${MOIRAI_DFTRACER_SPEC:-dftracer>=2.2.0.post57.dev0}"
+DFTRACER_SPEC="${MOIRAI_DFTRACER_SPEC:-dftracer>=2.3.0.post49.dev0}"
 VERSION="$(head -n1 "$PROJECT_DIR/VERSION")"
 
 die() {

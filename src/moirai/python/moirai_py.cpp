@@ -7,6 +7,8 @@
 #include <memory>
 #include <moirai/moirai.hpp>
 #include <string>
+#include <utility>
+#include <vector>
 
 #ifndef MOIRAI_PY_MODULE
 #define MOIRAI_PY_MODULE _moirai
@@ -182,4 +184,18 @@ PYBIND11_MODULE(MOIRAI_PY_MODULE, m) {
       .def("end", &PyActivity::end)
       .def_property_readonly("active", &PyActivity::active)
       .def_property_readonly("name", &PyActivity::name);
+  m.def(
+      "log_activity",
+      [](const std::string& name, uint64_t start_us, uint64_t end_us,
+         const std::vector<std::pair<moirai::Relation, moirai::Id>>&
+             relations) {
+        if (!moirai::is_active()) return false;
+        moirai::Activity activity(name.c_str(), start_us);
+        for (const auto& [relation, id] : relations)
+          activity.relate(relation, moirai::Entity(id));
+        activity.end_at(end_us);
+        return true;
+      },
+      py::arg("name"), py::arg("start_us"), py::arg("end_us"),
+      py::arg("relations"));
 }

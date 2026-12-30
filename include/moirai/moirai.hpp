@@ -100,6 +100,10 @@ class Activity {
 
  public:
   explicit Activity(const char* name);
+  // One that ran elsewhere, such as in other processes, and is known
+  // afterwards: it began at start_us, in microseconds since the epoch. End it
+  // with end_at().
+  Activity(const char* name, uint64_t start_us);
   ~Activity();
   Activity(const Activity&) = delete;
   Activity& operator=(const Activity&) = delete;
@@ -115,6 +119,8 @@ class Activity {
   // the object's lifetime: what ran in other processes, known afterwards. In
   // the event's args start_us and end_us; its own ts is when it was recorded.
   void span(uint64_t start_us, uint64_t end_us);
+  // Writes the event, ended at end_us instead of now. Later calls do nothing.
+  void end_at(uint64_t end_us);
 
   void used(const Entity& entity) { relate(MOIRAI_REL_USED, entity); }
   void generated(const Entity& entity) { relate(MOIRAI_REL_GENERATED, entity); }

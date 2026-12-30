@@ -163,7 +163,7 @@ Continuous integration
    * - ``format-check.yml``
      - ``script/formatting/check-formatting.sh`` with clang-format 19.
    * - ``wheels.yml``
-     - manylinux wheels for Python 3.9 to 3.14, built and tested by
+     - manylinux wheels for Python 3.10 to 3.14, built and tested by
        ``scripts/wheel/build_wheels.sh``.
    * - ``python-publish.yml``
      - on a release: the wheels and an sdist to PyPI.
@@ -191,9 +191,7 @@ moirai's wheel runs on the ``dftracer`` wheel and does not carry dftracer:
    MOIRAI_DFTRACER_SPEC="dftracer @ git+https://github.com/llnl-asr/dftracer@develop" \
        scripts/wheel/build_wheels.sh                          # against dftracer from git
 
-``MOIRAI_DFTRACER_SPEC`` is the dftracer to build against. No dftracer
-release has the event-type API yet, so the default is dftracer's
-``develop`` branch from git, which builds as
-``2.2.0.post17.dev0``; ``pyproject.toml`` requires
-``dftracer>=2.2.0.post17.dev0`` to match. Once a release has the API, set
-both to it.
+``MOIRAI_DFTRACER_SPEC`` is the dftracer to build against. No final dftracer
+release has all of the API moirai needs yet, so the default is the pre-release
+on PyPI that ``pyproject.toml`` requires, ``dftracer>=2.3.0.post49.dev0``. Once
+a release has it, set both to that.
